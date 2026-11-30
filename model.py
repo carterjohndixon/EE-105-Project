@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 import matplotlib.pyplot as plt
-from torch.utils.data import DataLoader
 
 from torchvision import datasets, transforms, models
 
@@ -60,6 +59,8 @@ def load(kind, path, device="cpu"):
     m.load_state_dict(torch.load(path, map_location=device))
     return m.eval().to(device)
 
+
+
 # =====================================================================
 #  Data, training and evaluation helpers (used by results.ipynb)
 # =====================================================================
@@ -72,8 +73,8 @@ from PIL import Image
 from torch.utils.data import DataLoader, ConcatDataset, Subset
 
 KAGGLE = Path(__file__).resolve().parent / "data" / "kaggle"
-OURS = KAGGLE.parent / "ours"          # our OV7675 pictures for training (capture.py)
-OWN_TEST = KAGGLE.parent / "test"      # our OV7675 pictures for testing only (capture.py, T key)
+OURS = KAGGLE.parent / "ours"          # our pictures for training (capture.py)
+OWN_TEST = KAGGLE.parent / "test"      # our pictures for testing only (capture.py, T key)
 OURS_VAL_FRACTION = 0.15               # newest 15% of each class in data/ours checks progress (validation)
 OURS_REPEAT = 3                        # use our training pictures 3x per epoch: there are far fewer than Kaggle's
 CAMERA_CROP = 0.8                      # the center square the game uses (predict_frame's crop)
@@ -338,12 +339,11 @@ def detect_gesture(frames=3, min_confidence=0.45, device="cpu"):
     min_confidence 0.45: on the Kaggle test set MobileNetV2 answers 83% of pictures at that
     confidence and 97% of those answers are right (training used label smoothing, so even
     correct answers are rarely above 0.8)."""
-    global _camera
     kind, net = load_best(device)
-    open_camera()  # raises RuntimeError if the camera isn't found
+    camera = open_camera()  # raises RuntimeError if the camera isn't found
     votes = []
     for _ in range(frames):
-        label, p = predict_frame(net, kind, _camera.snap(160, 120), device=device)
+        label, p = predict_frame(net, kind, camera.snap(160, 120), device=device)
         if label != "none" and p.max() >= min_confidence:
             votes.append(label)
     if not votes:

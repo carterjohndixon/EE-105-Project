@@ -10,7 +10,6 @@ Connects the camera model (model.py) with the game logic (game.py):
 """
  
 import game
-# import model   # TODO: uncomment once the camera model is ready
 import model
  
 def get_user_move():

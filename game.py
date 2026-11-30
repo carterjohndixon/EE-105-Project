@@ -57,7 +57,7 @@ def play_round(user_move):
     """
     Play one round.
 
-    user_move: the user's move from the camera model (placeholder until model.py is ready)
+    user_move: the user's move from the camera model
     Returns: (computer_move, result), where result is "user" / "computer" / "tie"
     """
     computer_move = get_computer_move()
