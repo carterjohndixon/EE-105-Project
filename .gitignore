@@ -1,17 +1,21 @@
-# Unzipped dataset (shipped as data-zip.zip instead)
+# Unzipped dataset
 /data/
 
-# Dataset archive: attached to a GitHub Release, too big for git (>100 MB)
+# Dataset archive: too big for git (>100 MB), attached as a GitHub Release, 
 /data-zip.zip
 
 # Model weights
 /weights/
-# Our camera pictures archive: private, uploaded to Colab by hand (never on GitHub)
+
+# Our camera pictures: Not on GitHub (private & uploaded to Colab by hand)
 /data-ours.zip
 
 # Python cache
 __pycache__/
 
-# Local webcam snapshots from python webcam.py
+# Local webcam snapshots
 webcam_test*.png
 webcame_test*.png
+
+# Game reports
+/game_reports/

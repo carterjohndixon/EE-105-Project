@@ -4,22 +4,34 @@ game_window.py - Rock Paper Scissors with a live camera window
 Shows the camera picture and, live, the gesture the model thinks you are showing.
 Keys (click the window first):
   Space or Enter   play a round: countdown, then your gesture is read from the camera
+  R / P / S        after a round (optional): tell the game what you really showed, to measure accuracy
   Q or Esc         quit
 
-Run:  python game_window.py            (EE 105 board camera)
-      python game_window.py --webcam   (the computer's webcam)
+Every round is remembered: the model's prediction, its confidence, the computer's move, the result and (if you
+pressed R / P / S) the gesture you really showed. When you quit, a summary is printed in the terminal.
+Nothing is saved to disk unless you add --report: then game_reports/<date>_<time>.pdf is written with
+each round's picture (only the yellow-box square the model sees) and the model's prediction.
+
+Run:  python game_window.py                     (EE 105 board camera)
+      python game_window.py --webcam            (the computer's webcam)
+      python game_window.py --webcam --report   (also save a report with pictures)
 
 NOTE: This file was generated with the help of AI to make the the visaulization of the game.
 """
 
+import sys
 import threading
 import time
 from collections import deque
+from datetime import datetime
+from pathlib import Path
 import tkinter as tk
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 import game
+import game_report
 import model
 from main import print_statistics
 
@@ -34,11 +46,12 @@ PREDICT_EVERY_S = 0.1     # run the model at most 10 times per second (a webcam 
                           # the board's ~2.5 pictures/s are all predicted)
 
 GREEN, RED, GRAY, ORANGE = "#2e7d32", "#c62828", "#555555", "#e65100"
+GESTURE_KEYS = {"r": "rock", "p": "paper", "s": "scissors"}
 
 
 def vote(predictions):
     """The gesture most frames agree on (same rule as model.detect_gesture), or None."""
-    votes = [label for label, p in predictions if label != "none" and p.max() >= MIN_CONFIDENCE]
+    votes = [label for label, p, *_ in predictions if label != "none" and p.max() >= MIN_CONFIDENCE]
     if not votes:
         return None
     best = max(set(votes), key=votes.count)
@@ -54,7 +67,7 @@ class CameraThread(threading.Thread):
         self.lock = threading.Lock()
         self.count = 0                       # pictures taken so far
         self.latest = None                   # (count, picture, label, probabilities)
-        self.history = deque(maxlen=30)      # (count, label, probabilities) of recent pictures
+        self.history = deque(maxlen=30)      # (count, label, probabilities, picture) of recent pictures
         self.times = deque(maxlen=10)        # when recent pictures arrived (for the frame rate)
         self.error = None
         self.running = True
@@ -73,7 +86,7 @@ class CameraThread(threading.Thread):
                     self.count += 1
                     self.latest = (self.count, img, label, p)
                     if predicted:             # only real predictions count in a round's vote
-                        self.history.append((self.count, label, p))
+                        self.history.append((self.count, label, p, img))
                     self.times.append(now)
         except Exception as e:                # shown in the window instead of a silent stop
             self.error = e
@@ -85,15 +98,16 @@ class CameraThread(threading.Thread):
 
     def predictions_after(self, count):
         with self.lock:
-            return [(label, p) for c, label, p in self.history if c > count]
+            return [(label, p, img) for c, label, p, img in self.history if c > count]
 
 
 class GameWindow:
-    def __init__(self, root, camera):
-        self.root, self.camera = root, camera
+    def __init__(self, root, camera, camera_name="board"):
+        self.root, self.camera, self.camera_name = root, camera, camera_name
         self.score = {"user": 0, "computer": 0, "tie": 0}
-        self.busy = False                     # True while a round is running
-        self.shown = 0                        # last picture shown
+        self.session = game_report.Session(camera_name, camera.kind) # Every round, summarized when quitting
+        self.busy = False                                            # True while a round is running
+        self.shown = 0                                               # last picture shown
         self.font = ImageFont.load_default(size=16)
 
         root.title("Rock Paper Scissors")
@@ -106,7 +120,8 @@ class GameWindow:
         self.moves = tk.Label(root, font=mid, bg="white", text="")
         self.scoreboard = tk.Label(root, font=mid, bg="white")
         self.help = tk.Label(root, font=small, bg="white", fg=GRAY,
-                             text="Space / Enter: play a round      Q / Esc: quit")
+                             text="Space / Enter: play a round      Q / Esc: quit\n"
+                                  "After a round: R / P / S = what you really showed (for the accuracy summary)")
         for w in (self.video, self.live, self.result, self.moves, self.scoreboard, self.help):
             w.pack(padx=12, pady=4)
         self.update_scoreboard()
@@ -115,6 +130,9 @@ class GameWindow:
             root.bind(key, lambda e: self.start_round())
         for key in ("q", "Q", "<Escape>"):
             root.bind(key, lambda e: root.destroy())
+        for key, gesture in GESTURE_KEYS.items():
+            for k in (key, key.upper()):
+                root.bind(k, lambda e, g=gesture: self.label_last_round(g))
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         root.after(40, self.refresh)
 
@@ -166,24 +184,52 @@ class GameWindow:
     def collect(self, after_count, t0):
         predictions = self.camera.predictions_after(after_count)
         if len(predictions) >= FRAMES_PER_ROUND:
-            self.finish_round(vote(predictions[:FRAMES_PER_ROUND]))
+            frames = predictions[:FRAMES_PER_ROUND]
+            self.finish_round(vote(frames), frames)
         elif time.perf_counter() - t0 > 5:    # the camera stopped sending pictures
-            self.finish_round(None)
+            self.finish_round(None, predictions)
         else:
             self.root.after(50, self.collect, after_count, t0)
 
-    def finish_round(self, user_move):
+    def finish_round(self, user_move, frames):
         self.busy = False
         if not game.is_valid_move(user_move):
+            self.log_round(None, frames)
             self.result.config(text="Couldn't read your gesture, try again", fg=ORANGE)
             return
         computer_move, result = game.play_round(user_move)
+        self.log_round(user_move, frames, computer_move, result)
         self.score[result] += 1
         text, color = {"user": ("You win!", GREEN), "computer": ("Computer wins!", RED),
                        "tie": ("It's a tie!", GRAY)}[result]
         self.result.config(text=text, fg=color)
-        self.moves.config(text=f"You: {user_move}      Computer: {computer_move}")
+        self.moves.config(text=f"You: {user_move}      Computer: {computer_move}", fg="black")
         self.update_scoreboard()
+
+    # Round log
+    def log_round(self, user_move, frames, computer_move=None, result=None):
+        """Remember one round: the voted gesture (None = unreadable), the probabilities averaged over the
+        round's frames, and the picture the model was most sure about."""
+        mean = np.mean([f[1] for f in frames], axis=0) if frames else np.zeros(len(model.CLASSES))
+        top = user_move or model.CLASSES[int(mean.argmax())]
+        k = model.CLASSES.index(top)
+        self.session.rounds.append(game_report.Round(
+            number=len(self.session.rounds) + 1, time=datetime.now().strftime("%H:%M:%S"),
+            predicted=user_move, top=top, confidence=float(mean[k]),
+            probs={c: float(mean[i]) for i, c in enumerate(model.CLASSES)},
+            computer=computer_move, result=result,
+            image=max(frames, key=lambda f: f[1][k])[2] if frames else None))
+
+    def label_last_round(self, gesture):
+        """R / P / S after a round: store what the player really showed, and say if the model was right."""
+        if self.busy or not self.session.rounds:
+            return
+        last = self.session.rounds[-1]
+        last.shown = gesture
+        said = last.predicted or "unreadable"
+        self.moves.config(text=f"Noted for round {last.number}: you showed {gesture} - the model was "
+                               f"{'right' if last.correct else 'WRONG (it said ' + said + ')'}",
+                          fg=GREEN if last.correct else RED)
 
     def update_scoreboard(self):
         s = self.score
@@ -192,12 +238,11 @@ class GameWindow:
         self.scoreboard.config(text=f"You {s['user']}   Computer {s['computer']}   Ties {s['tie']}"
                                     f"      ({rounds} rounds, you win {rate:.0f}%)")
 
-
 def main():
     print("Loading the model and connecting to the camera...")
     try:
         kind, net = model.load_best()
-        from webcam import open_camera
+        from webcam import Webcam, open_camera
         cam = open_camera()                  # the board, or the webcam with --webcam / RPS_CAMERA=webcam
     except (RuntimeError, FileNotFoundError, ValueError) as e:
         print(f"Can't start the game: {e}")
@@ -206,7 +251,7 @@ def main():
     camera = CameraThread(cam, kind, net)
     camera.start()
     root = tk.Tk()
-    window = GameWindow(root, camera)
+    window = GameWindow(root, camera, "webcam" if isinstance(cam, Webcam) else "board")
     try:
         root.mainloop()
     except KeyboardInterrupt:
@@ -217,6 +262,12 @@ def main():
         cam.close()
     print("Thanks for playing!")
     print_statistics(window.score, title="Final Statistics")
+    game_report.print_summary(window.session)
+    if "--report" in sys.argv:
+        path = game_report.save_pdf(window.session)
+        if path:
+            print(f"\nReport with pictures saved to {path.relative_to(Path(__file__).resolve().parent)}")
+
 
 
 if __name__ == "__main__":
