@@ -19,3 +19,6 @@ webcame_test*.png
 
 # Game reports
 /game_reports/
+
+# Full data archive with our private pictures (never on GitHub)
+/data.zip

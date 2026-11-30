@@ -3,6 +3,14 @@
 Show rock, paper or scissors to a camera (the EE 105 board's camera or a laptop webcam). A neural network
 recognizes the gesture, the computer picks a random move, and the game says who won.
 
+<p>
+  <img src="docs/rock-pic-game.png" alt="Game window recognizing rock" width="260">
+  <img src="docs/paper-pic-game.png" alt="Game window recognizing paper" width="260">
+  <img src="docs/game-res-win.png" alt="A finished round: computer wins" width="260">
+</p>
+
+The yellow box is what the model looks at; its live guess for each gesture is in the corner.
+
 ## How it works
 
 1. The camera sends a 160×120 grayscale picture.
