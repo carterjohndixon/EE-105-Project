@@ -95,7 +95,7 @@ def open_camera(source=None):
     raise ValueError(f"Unknown camera {source!r}: use 'board' or 'webcam'")
 
 
-# ----- Testing webcame view
+# ----- Testing webcam view
 if __name__ == "__main__":
     from PIL import Image
 
